@@ -434,6 +434,52 @@ def apply_pose_scale(ao) -> List[Dict[str, Any]]:
 _FOLLOW_CONSTRAINTS = {"COPY_TRANSFORMS", "CHILD_OF", "COPY_LOCATION", "COPY_SCALE", "TRANSFORM", "ARMATURE"}
 
 
+def _carries_scale(con) -> bool:
+    """A Transformation constraint only passes size on when it maps onto scale.
+
+    Finger-curl rigs map a control's scale onto rotation (FingersCURLS x1.32
+    curls the fingers): that is animation, not a bigger part.
+    """
+    if con.type == "TRANSFORM":
+        return getattr(con, "map_to", "") == "SCALE"
+    return True
+
+
+def prune_pending(ao) -> List[str]:
+    """Drop pending changes whose source no longer sizes anything Roblox has.
+
+    Older builds queued helper scales that only drive rotation (finger curls);
+    Studio could never apply them and Synchronise reported them as failed forever.
+    """
+    entries = pending(ao)
+    if not entries:
+        return []
+    exported = rest_contract.exported_bone_names(ao)
+    keep, dropped = [], []
+    for entry in entries:
+        source = entry.get("source")
+        if (
+            entry.get("kind") == "set"
+            and source in ao.data.bones
+            and not entry.get("channels")
+            and not affected_by_scale(ao, source, exported)[0]
+        ):
+            dropped.append(entry.get("id"))
+            ao.data.bones[source].pop(APPLIED_PROP, None)
+            continue
+        keep.append(entry)
+    if dropped:
+        if keep:
+            ao[PENDING_PROP] = json.dumps(keep)
+        else:
+            ao.pop(PENDING_PROP, None)
+        left = {name for entry in keep for name in entry.get("bones", [])}
+        for bone in ao.data.bones:
+            if BONE_PENDING_PROP in bone and bone.name not in left:
+                del bone[BONE_PENDING_PROP]
+    return dropped
+
+
 def affected_by_scale(ao, source: str, exported: Optional[Set[str]] = None):
     """(Roblox bones, helper bones) that inherit ``source``'s scale.
 
@@ -450,6 +496,7 @@ def affected_by_scale(ao, source: str, exported: Optional[Set[str]] = None):
         for con in pb.constraints:
             if (
                 con.type in _FOLLOW_CONSTRAINTS
+                and _carries_scale(con)
                 and getattr(con, "target", None) is ao
                 and getattr(con, "subtarget", "")
                 and not getattr(con, "mute", False)

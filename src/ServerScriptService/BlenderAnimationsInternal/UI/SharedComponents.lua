@@ -21,6 +21,7 @@ local StudioComponentsUtil = StudioComponents:FindFirstChild("Util")
 local themeProvider = require(StudioComponentsUtil.themeProvider)
 local PlaybackControls = require(script.Parent.Components.PlaybackControls)
 local Logo = require(script.Parent.Components.Logo)
+local Kit = require(script.Parent.Kit)
 
 local SharedComponents = {}
 
@@ -96,8 +97,11 @@ function SharedComponents.createHeaderUI(services: any?)
 			Text = "Lock rig selection",
 			Value = State.isSelectionLocked,
 		}),
-		_Warnings = Label({
+		-- BB fork: scrolls past a few lines instead of pushing the plugin off screen
+		_Warnings = Kit.ScrollText({
 			LayoutOrder = 4,
+			MaxHeight = 110,
+			TextSize = 14,
 			Text = Computed(function()
 				local warnings = State.activeWarnings:get()
 				return table.concat(warnings, "\n")
@@ -105,11 +109,7 @@ function SharedComponents.createHeaderUI(services: any?)
 			Visible = Computed(function()
 				return #State.activeWarnings:get() > 0
 			end),
-			TextColor3 = themeProvider:GetColor(Enum.StudioStyleGuideColor.WarningText),
-			TextXAlignment = Enum.TextXAlignment.Left,
-			TextWrapped = true,
-			Size = UDim2.new(1, 0, 0, 0),
-			AutomaticSize = Enum.AutomaticSize.Y,
+			Color = themeProvider:GetColor(Enum.StudioStyleGuideColor.WarningText),
 		}),
 	}
 

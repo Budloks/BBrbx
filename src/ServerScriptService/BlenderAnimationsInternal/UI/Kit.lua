@@ -9,6 +9,7 @@ local Fusion = require(script.Parent.Parent.Packages.Fusion)
 local New = Fusion.New
 local Children = Fusion.Children
 local OnEvent = Fusion.OnEvent
+local OnChange = Fusion.OnChange
 local Value = Fusion.Value
 local Computed = Fusion.Computed
 
@@ -118,6 +119,46 @@ function Kit.Hint(props: { Text: any, LayoutOrder: number?, Visible: any?, Color
 		TextSize = Kit.SMALL_TEXT,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextColor3 = props.Color or color(Enum.StudioStyleGuideColor.DimmedText),
+	})
+end
+
+-- Text that can get long (warnings, error lists): grows with its text up to
+-- MaxHeight, then scrolls, so 20 errors never push the rest of the plugin away.
+function Kit.ScrollText(props: { Text: any, LayoutOrder: number?, Visible: any?, Color: any?, MaxHeight: number?, TextSize: number? })
+	local maxHeight = props.MaxHeight or 120
+	local contentHeight = Value(0)
+	return New("ScrollingFrame")({
+		Name = "ScrollText",
+		LayoutOrder = props.LayoutOrder,
+		Visible = props.Visible,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Size = Computed(function()
+			return UDim2.new(1, 0, 0, math.min(contentHeight:get(), maxHeight))
+		end),
+		CanvasSize = UDim2.new(0, 0, 0, 0),
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		ScrollingDirection = Enum.ScrollingDirection.Y,
+		ScrollBarThickness = 6,
+		ScrollBarImageColor3 = color(Enum.StudioStyleGuideColor.ScrollBar),
+		VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar,
+		[Children] = {
+			New("TextLabel")({
+				BackgroundTransparency = 1,
+				Size = UDim2.new(1, 0, 0, 0),
+				AutomaticSize = Enum.AutomaticSize.Y,
+				Text = props.Text,
+				TextWrapped = true,
+				Font = Enum.Font.BuilderSans,
+				TextSize = props.TextSize or Kit.SMALL_TEXT,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				TextYAlignment = Enum.TextYAlignment.Top,
+				TextColor3 = props.Color or color(Enum.StudioStyleGuideColor.DimmedText),
+				[OnChange("AbsoluteSize")] = function(size: Vector2)
+					contentHeight:set(size.Y)
+				end,
+			}),
+		},
 	})
 end
 

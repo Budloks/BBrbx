@@ -294,3 +294,41 @@ class TestHelperScale(unittest.TestCase):
         done = rescale.apply_pose_scale(rig)
         self.assertEqual(len(done), 1)
         self.assertAlmostEqual(rescale.pending(rig)[-1]["factor"], 0.5, places=5)
+
+
+class TestCurlControlScale(TestHelperScale):
+    """A control whose scale curls a finger (Transformation: scale -> rotation) is animation."""
+
+    def setUp(self):
+        super().setUp()
+        pb = self.rig.pose.bones
+        for seg in ("Seg1", "Seg2"):
+            for con in list(pb[seg].constraints):
+                pb[seg].constraints.remove(con)
+            con = pb[seg].constraints.new("TRANSFORM")
+            con.target, con.subtarget = self.rig, "CTRL"
+            con.map_from, con.map_to = "SCALE", "ROTATION"
+
+    def test_helper_scale_reaches_studio_and_blender_stays(self):
+        self.skipTest("covered by TestHelperScale")
+
+    def test_changing_the_scale_again_sends_only_the_difference(self):
+        self.skipTest("covered by TestHelperScale")
+
+    def test_curl_scale_is_not_a_size_change(self):
+        self.rig.pose.bones["CTRL"].scale = (1.32, 1.32, 1.32)
+        self.assertEqual(rescale.scale_from_poses(self.rig), {})
+        self.assertEqual(rescale.apply_pose_scale(self.rig), [])
+        self.assertEqual(rescale.pending(self.rig), [])
+
+    def test_stale_curl_entry_from_older_builds_is_dropped(self):
+        import json
+
+        self.rig[rescale.PENDING_PROP] = json.dumps(
+            [{"id": "old", "kind": "set", "source": "CTRL", "factor": 1.32, "channels": [], "parts": ["Whip chain"], "bones": []}]
+        )
+        self.rig.data.bones["CTRL"][rescale.APPLIED_PROP] = 1.32
+        self.assertEqual(rescale.prune_pending(self.rig), ["old"])
+        self.assertEqual(rescale.pending(self.rig), [])
+        self.assertNotIn(rescale.APPLIED_PROP, self.rig.data.bones["CTRL"])
+        self.assertNotIn("rbx_bb_rescale", self.rig.keys())

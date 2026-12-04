@@ -429,6 +429,8 @@ def rig_layout(ao) -> Dict[str, Any]:
                 "existing": stamped and not b.get(ADOPTED_PROP),
                 "stamped": stamped,
                 "rest_changed": stamped and rest_drift(b) > _TOLERANCE,
+                # Motor6D C1 that goes with rel as C0 (identity for unstamped bones)
+                "c1": mat_to_cf(to_matrix(b["transform1"]) if stamped else Matrix()),
             }
         )
 

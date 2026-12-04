@@ -197,7 +197,7 @@ function DeformBindService:bindImportedMesh()
 		-- 2. Importer leftovers that break playback
 		for _, d in ipairs(importModel:GetDescendants()) do
 			if d:IsA("AnimationController") or d:IsA("Humanoid") or (d:IsA("Folder") and d.Name == "InitialPoses") then
-				d:Destroy()
+				d.Parent = nil -- not Destroy(): Undo must be able to bring it back
 			end
 		end
 
@@ -402,7 +402,7 @@ function DeformBindService:bindImportedMesh()
 		end
 		if replacedTexture and (usable ~= 1 or #appearances ~= 1) then
 			for _, sa in ipairs(appearances) do
-				sa:Destroy()
+				sa.Parent = nil
 			end
 			replacedTexture:Clone().Parent = meshPart
 			table.insert(summary, "kept the original texture")
@@ -416,7 +416,7 @@ function DeformBindService:bindImportedMesh()
 			end
 			for _, sa in ipairs(appearances) do
 				if sa ~= keep then
-					sa:Destroy()
+					sa.Parent = nil
 				end
 			end
 		elseif #appearances == 0 and replacedTextureId then
@@ -425,7 +425,7 @@ function DeformBindService:bindImportedMesh()
 
 		-- 9. Remove the now-empty import container
 		if importModel ~= meshPart and importModel.Parent and #skinnedMeshParts(importModel) == 0 then
-			importModel:Destroy()
+			importModel.Parent = nil
 		end
 	end)
 	if recording then

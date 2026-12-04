@@ -17,6 +17,15 @@ local State = require(script.Parent.Parent.state)
 local BranchScaler = require(script.Parent.BranchScaler)
 
 local RigPushService = {}
+
+-- Rest frames closer than this are the same (studs / radians)
+local function differs(a: CFrame, b: CFrame): boolean
+	if (a.Position - b.Position).Magnitude > 1e-3 then
+		return true
+	end
+	local _, angle = (a:Inverse() * b):ToAxisAngle()
+	return math.abs(angle) > math.rad(0.1)
+end
 RigPushService.__index = RigPushService
 
 export type PushSummary = {
@@ -145,28 +154,44 @@ function RigPushService:pushRig(): PushSummary
 			local existing, rigPart = self:_findChannel(ch.name, created)
 
 			if existing then
-				if ch.rest_changed and rigPart then
-					if existing:IsA("Bone") then
-						if ch.skinned then
+				if not rigPart then
+					continue
+				end
+				-- BB fork: update the rest when Blender's differs from Studio's, not
+				-- only when it was edited in Blender: a rig imported from another
+				-- model (a "downed" R6 with its own RootJoint) must match too, or the
+				-- animation plays with that part turned/offset.
+				local c1 = if type(ch.c1) == "table" and #ch.c1 >= 12 then cframeFrom(ch.c1) else nil
+				if existing:IsA("Bone") then
+					if ch.skinned then
+						if ch.rest_changed then
 							table.insert(result.skippedSkinned, ch.name)
-						else
-							(existing :: Bone).CFrame = rel
-							table.insert(result.updated, ch.name)
-							table.insert(applied, { name = ch.name, blender_name = ch.blender_name, kind = "Bone" })
 						end
-					else
-						local joint = rigPart.joint
-						if joint and joint:IsA("Motor6D") then
+					elseif ch.rest_changed or differs((existing :: Bone).CFrame, rel) then
+						(existing :: Bone).CFrame = rel
+						table.insert(result.updated, ch.name)
+						table.insert(applied, { name = ch.name, blender_name = ch.blender_name, kind = "Bone" })
+					end
+				else
+					local joint = rigPart.joint
+					if joint and joint:IsA("Motor6D") then
+						local motor = joint :: Motor6D
+						local own, other = motor.C0, motor.C1
+						if not rigPart.jointParentIsPart0 then
+							own, other = motor.C1, motor.C0
+						end
+						local wantOther = c1 or other
+						if ch.rest_changed or differs(own, rel) or differs(other, wantOther) then
 							if rigPart.jointParentIsPart0 then
-								(joint :: Motor6D).C0 = rel
+								motor.C0, motor.C1 = rel, wantOther
 							else
-								(joint :: Motor6D).C1 = rel
+								motor.C1, motor.C0 = rel, wantOther
 							end
 							table.insert(result.updated, ch.name)
 							table.insert(applied, { name = ch.name, blender_name = ch.blender_name, kind = "Motor6D" })
-						else
-							table.insert(result.failed, ch.name .. " (not a Motor6D/Bone, can't update rest)")
 						end
+					elseif ch.rest_changed then
+						table.insert(result.failed, ch.name .. " (not a Motor6D/Bone, can't update rest)")
 					end
 				end
 				continue

@@ -941,10 +941,31 @@ function AnimationManager:loadAnimDataFromText(text: string, isBinary: boolean, 
 					State.lastImportVerificationDetail:set(ImportVerifier.summarize(issues, 50))
 					warn("[BBrbx] Import check: Studio does not play this like Blender: " .. ImportVerifier.summarize(issues, 50))
 					if State.rigManager and State.rigManager.addWarning then
-						State.rigManager:addWarning("Import check: " .. State.lastImportVerification)
+						-- one line per problem, and replace the previous import's list
+						-- instead of stacking a new one on every import
+						local lines = { "Import check: Studio does not play this like Blender:" }
+						for _, issue in ipairs(issues) do
+							table.insert(lines, "• " .. issue.channel .. " " .. issue.text)
+						end
+						local kept = {}
+						for _, w in ipairs(State.activeWarnings:get()) do
+							if string.sub(w, 1, 13) ~= "Import check:" then
+								table.insert(kept, w)
+							end
+						end
+						State.activeWarnings:set(kept)
+						State.rigManager:addWarning(table.concat(lines, "\n"))
 					end
 				else
 					State.lastImportVerificationDetail:set("")
+					-- this import matches Blender: drop the previous import's list
+					local kept = {}
+					for _, w in ipairs(State.activeWarnings:get()) do
+						if string.sub(w, 1, 13) ~= "Import check:" then
+							table.insert(kept, w)
+						end
+					end
+					State.activeWarnings:set(kept)
 				end
 			end
 			progressContext:set(

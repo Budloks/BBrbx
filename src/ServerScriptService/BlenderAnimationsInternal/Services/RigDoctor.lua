@@ -80,7 +80,7 @@ function RigDoctor:scanRig(rig: Model): { Finding }
 					string.format("'%s' has its own %s, so its joints are not animated", holder.Name, controller.ClassName),
 					if empty
 						then function()
-							controller:Destroy()
+							controller.Parent = nil -- undoable, unlike Destroy()
 						end
 						else nil
 				)

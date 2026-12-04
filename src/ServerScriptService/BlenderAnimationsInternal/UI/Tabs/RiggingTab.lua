@@ -406,7 +406,7 @@ function RiggingTab.create(services: any)
 						}),
 					},
 				}),
-				Kit.Hint({
+				Kit.ScrollText({
 					Text = Computed(function()
 						return if activeHint:get() ~= "" then activeHint:get() else bbStatus:get()
 					end),

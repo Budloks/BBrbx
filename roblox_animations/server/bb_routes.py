@@ -312,12 +312,13 @@ def handle(handler, method):
         elif method == "GET" and path == "/bb/rig_layout":
             from ..rig import rest_contract
 
-            from ..rig.rescale import apply_pose_scale
+            from ..rig.rescale import apply_pose_scale, prune_pending
 
             armature = resolve_armature(query.get("armature"))
             if armature.mode == "EDIT":
                 bpy.ops.object.mode_set(mode="OBJECT")
             # bone scale in the animation = parts of the wrong size: make it real first
+            prune_pending(armature)
             scaled = apply_pose_scale(armature)
             layout = rest_contract.rig_layout(armature)
             layout["scaled_in_blender"] = scaled
