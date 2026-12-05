@@ -91,6 +91,72 @@ function RigPushService:_findChannel(name: string?, created: { [string]: Instanc
 	return nil, nil
 end
 
+-- Studio joint offsets of a channel: (own side, other side), own = the side
+-- that hangs the part on its parent (C0 when the parent is Part0).
+local function jointSides(rigPart: any): (CFrame?, CFrame?)
+	local joint = rigPart and rigPart.joint
+	if not joint or not joint:IsA("JointInstance") then
+		return nil, nil
+	end
+	local j = joint :: JointInstance
+	if rigPart.jointParentIsPart0 then
+		return j.C0, j.C1
+	end
+	return j.C1, j.C0
+end
+
+-- A branch (a weapon under its RootPart) whose children all sit k times as
+-- far from it in Blender as in Studio, with the same rotations: the branch is
+-- a different SIZE, not posed differently. Moving the joints alone would
+-- leave the meshes at the old size, so the caller scales the whole branch.
+local function uniformScaleOf(rootName: string, channels: { any }): number?
+	local rig = State.activeRig
+	if not rig or not rig.bones then
+		return nil
+	end
+	local pairsList = {}
+	for _, ch in ipairs(channels) do
+		if ch.parent ~= rootName or type(ch.rel) ~= "table" then
+			continue
+		end
+		local rigPart = rig.bones[ch.name]
+		if not rigPart or not rigPart.parent or not rigPart.parent.part or rigPart.parent.part.Name ~= rootName then
+			continue
+		end
+		local own = jointSides(rigPart)
+		if not own then
+			continue
+		end
+		local blender = cframeFrom(ch.rel)
+		local _, angle = ((own :: CFrame):Inverse() * blender):ToAxisAngle()
+		if math.abs(angle) > math.rad(0.5) then
+			return nil -- rotated differently: not a plain resize
+		end
+		local studioPos = (own :: CFrame).Position
+		if studioPos.Magnitude > 0.05 then
+			table.insert(pairsList, { studio = studioPos, blender = blender.Position })
+		end
+	end
+	if #pairsList < 3 then
+		return nil
+	end
+	local ratios = {}
+	for _, pr in ipairs(pairsList) do
+		table.insert(ratios, pr.blender.Magnitude / pr.studio.Magnitude)
+	end
+	table.sort(ratios)
+	local k = ratios[math.floor((#ratios + 1) / 2)]
+	if math.abs(k - 1) < 0.003 then
+		return nil
+	end
+	for _, pr in ipairs(pairsList) do
+		if (pr.blender - pr.studio * k).Magnitude > 0.005 + 0.003 * pr.blender.Magnitude then
+			return nil
+		end
+	end
+	return k
+end
+
 function RigPushService:pushRig(): PushSummary
 	local rigModel = State.activeRigModel
 	if not rigModel or not State.activeRig then
@@ -146,7 +212,31 @@ function RigPushService:pushRig(): PushSummary
 				table.insert(result.failed, "scale " .. tostring(entry.root) .. ": " .. tostring(info))
 			end
 		end
-		for _, ch in ipairs(topoSort(layout.channels or {})) do
+		-- A branch that is a different size in Blender (Studio model scaled to
+		-- 0.7, Blender at 0.72): scale it whole, meshes and saved animations
+		-- included, instead of only moving its joints.
+		local sortedChannels = topoSort(layout.channels or {})
+		for _, ch in ipairs(sortedChannels) do
+			local rigPart = State.activeRig and State.activeRig.bones and State.activeRig.bones[ch.name]
+			if not rigPart or not rigPart.part or not rigPart.part:IsA("BasePart") or not rigPart.joint then
+				continue
+			end
+			local k = uniformScaleOf(ch.name, sortedChannels)
+			if k then
+				local okScale, info = BranchScaler.scale(rigModel, State.activeRig, { root = ch.name, factor = k })
+				if okScale then
+					local r = info :: any
+					table.insert(
+						scaledNotes,
+						string.format("resized %s x%.4g to match Blender (%d parts, %d saved animations)", ch.name, k, r.parts, r.animations)
+					)
+				else
+					table.insert(result.failed, "resize " .. ch.name .. ": " .. tostring(info))
+				end
+			end
+		end
+
+		for _, ch in ipairs(sortedChannels) do
 			if not ch.parent then
 				continue -- root (PrimaryPart) is never touched
 			end
@@ -162,6 +252,34 @@ function RigPushService:pushRig(): PushSummary
 				-- model (a "downed" R6 with its own RootJoint) must match too, or the
 				-- animation plays with that part turned/offset.
 				local c1 = if type(ch.c1) == "table" and #ch.c1 >= 12 then cframeFrom(ch.c1) else nil
+				-- Re-parented in Blender (a magazine moved from the gun to the root so
+				-- the hand can carry it): hang the Studio joint on the same parent, or
+				-- its animation plays relative to the wrong part.
+				local studioParent = rigPart.parent and rigPart.parent.part
+				local joint = rigPart.joint
+				if
+					ch.parent
+					and studioParent
+					and studioParent.Name ~= ch.parent
+					and joint
+					and joint:IsA("JointInstance")
+					and not existing:IsA("Bone")
+				then
+					local newParent = self:_findChannel(ch.parent, created)
+					if newParent and newParent:IsA("BasePart") and newParent ~= existing then
+						local j = joint :: JointInstance
+						if rigPart.jointParentIsPart0 then
+							j.Part0 = newParent :: BasePart
+							j.C0, j.C1 = rel, c1 or j.C1
+						else
+							j.Part1 = newParent :: BasePart
+							j.C1, j.C0 = rel, c1 or j.C0
+						end
+						table.insert(result.updated, ch.name .. " (now on " .. ch.parent .. ")")
+						table.insert(applied, { name = ch.name, blender_name = ch.blender_name, kind = j.ClassName })
+						continue
+					end
+				end
 				if existing:IsA("Bone") then
 					if ch.skinned then
 						if ch.rest_changed then
@@ -174,8 +292,9 @@ function RigPushService:pushRig(): PushSummary
 					end
 				else
 					local joint = rigPart.joint
-					if joint and joint:IsA("Motor6D") then
-						local motor = joint :: Motor6D
+					-- Motor6D or Weld (welded gun parts have a rest too)
+					if joint and joint:IsA("JointInstance") then
+						local motor = joint :: JointInstance
 						local own, other = motor.C0, motor.C1
 						if not rigPart.jointParentIsPart0 then
 							own, other = motor.C1, motor.C0
@@ -188,10 +307,10 @@ function RigPushService:pushRig(): PushSummary
 								motor.C1, motor.C0 = rel, wantOther
 							end
 							table.insert(result.updated, ch.name)
-							table.insert(applied, { name = ch.name, blender_name = ch.blender_name, kind = "Motor6D" })
+							table.insert(applied, { name = ch.name, blender_name = ch.blender_name, kind = motor.ClassName })
 						end
 					elseif ch.rest_changed then
-						table.insert(result.failed, ch.name .. " (not a Motor6D/Bone, can't update rest)")
+						table.insert(result.failed, ch.name .. " (not a Motor6D/Weld/Bone, can't update rest)")
 					end
 				end
 				continue
