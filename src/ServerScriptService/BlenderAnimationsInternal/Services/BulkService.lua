@@ -322,7 +322,34 @@ function BulkService:_creator(): (number, Enum.AssetCreatorType)
 	return StudioService:GetUserId(), Enum.AssetCreatorType.User
 end
 
+-- Upload rights per group, learned from real uploads: [groupId] = "ok" | "denied".
+-- Roblox gives plugins no way to read group permissions, so the list learns.
+function BulkService:groupUploadStatus(): { [string]: string }
+	local v = self:getSetting("groupUploadStatus")
+	return if type(v) == "table" then v else {}
+end
+
+function BulkService:_noteGroupResult(creatorId: number, creatorType: Enum.AssetCreatorType, result: any)
+	if creatorType ~= Enum.AssetCreatorType.Group then
+		return
+	end
+	local status
+	if result == Enum.CreateAssetResult.Success then
+		status = "ok"
+	elseif result == Enum.CreateAssetResult.PermissionDenied then
+		status = "denied"
+	else
+		return
+	end
+	local map = self:groupUploadStatus()
+	map[tostring(creatorId)] = status
+	self:setSetting("groupUploadStatus", map)
+end
+
 local function describeUploadError(result: any, detail: any): string
+	if result == Enum.CreateAssetResult.PermissionDenied then
+		return "PermissionDenied: you can't upload to this group. It is now hidden from \"Upload to\"."
+	end
 	local text = tostring(detail)
 	if string.find(text, "not available", 1, true) then
 		return "CreateAssetAsync is disabled. Enable File > Beta Features > \"CreateAssetAsync Luau API\" and restart Studio."
@@ -349,6 +376,9 @@ function BulkService:_uploadOne(kfs: KeyframeSequence, folder: Instance): number
 		local ok, res, detail = pcall(function()
 			return (AssetService :: any):CreateAssetVersionAsync(kfs, Enum.AssetType.Animation, oldId, params)
 		end)
+		if ok then
+			self:_noteGroupResult(creatorId, creatorType, res)
+		end
 		if not ok then
 			error(describeUploadError("Error", res), 0)
 		elseif res ~= Enum.CreateAssetResult.Success then
@@ -359,6 +389,9 @@ function BulkService:_uploadOne(kfs: KeyframeSequence, folder: Instance): number
 		local ok, res, detail = pcall(function()
 			return (AssetService :: any):CreateAssetAsync(kfs, Enum.AssetType.Animation, params)
 		end)
+		if ok then
+			self:_noteGroupResult(creatorId, creatorType, res)
+		end
 		if not ok then
 			error(describeUploadError("Error", res), 0)
 		elseif res ~= Enum.CreateAssetResult.Success then

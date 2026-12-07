@@ -1420,6 +1420,12 @@ def _serialize_with_channels(ao, target_bone_rest, ctx, original_frame, original
 
             collected = drop_redundant_poses(collected)
 
+        # One-frame leaps (influence switches, a mag handed to the gun) play
+        # as cuts instead of a one-frame blend.
+        from .jumps import mark_jumps_constant
+
+        mark_jumps_constant(collected, analysis.desired_fps)
+
         result = {
             "t": duration,
             "kfs": [keyframe.to_payload() for keyframe in collected],

@@ -451,8 +451,9 @@ function BulkActions.importBody(services: any, layoutOrder: number, visible: any
 	})
 end
 
--- "Upload to" choices: you, or a group where you hold a role above plain
--- member (no typing group IDs).
+-- "Upload to" choices: you, and your groups. Plugins can't read group
+-- permissions, so groups that refused an upload are hidden and groups that
+-- took one are listed first.
 local function makeUploadTargets(m: any)
 	local bulk = m.bulk
 	local ME = "My account"
@@ -473,19 +474,30 @@ local function makeUploadTargets(m: any)
 		return if id then "Group " .. tostring(id) else ME
 	end
 
-	task.spawn(function()
+	local function refresh()
 		local list = { ME }
+		table.clear(groupIdByLabel)
+		local status = bulk:groupUploadStatus()
 		local ok, groups = pcall(function()
 			local userId = game:GetService("StudioService"):GetUserId()
 			return game:GetService("GroupService"):GetGroupsAsync(userId)
 		end)
 		if ok and type(groups) == "table" then
+			local function rank(g: any): number
+				-- owners can always upload; then confirmed groups; then untried
+				if (tonumber(g.Rank) or 0) >= 255 or status[tostring(g.Id)] == "ok" then
+					return 0
+				end
+				return 1
+			end
 			table.sort(groups, function(x, y)
+				if rank(x) ~= rank(y) then
+					return rank(x) < rank(y)
+				end
 				return tostring(x.Name):lower() < tostring(y.Name):lower()
 			end)
 			for _, g in ipairs(groups) do
-				-- Rank 1 is the plain member role, which can't upload to the group.
-				if (tonumber(g.Rank) or 0) <= 1 then
+				if status[tostring(g.Id)] == "denied" and (tonumber(g.Rank) or 0) < 255 then
 					continue
 				end
 				local label = tostring(g.Name)
@@ -496,6 +508,11 @@ local function makeUploadTargets(m: any)
 				table.insert(list, label)
 			end
 		end
+		-- the saved group refused an upload: fall back to your account
+		if m.creatorType:get() == "Group" and status[tostring(m.groupId:get())] == "denied" then
+			m.creatorType:set("User")
+			bulk:setSetting("creatorType", "User")
+		end
 		-- keep a saved group that is not in the list (left, or lookup failed)
 		local current = labelForSettings()
 		if current ~= ME and groupIdByLabel[current] == nil then
@@ -504,11 +521,15 @@ local function makeUploadTargets(m: any)
 		end
 		options:set(list)
 		selected:set(current)
-	end)
+	end
+	task.spawn(refresh)
 
 	return {
 		options = options,
 		selected = selected,
+		refresh = function()
+			task.spawn(refresh)
+		end,
 		choose = function(label: string)
 			selected:set(label)
 			local gid = groupIdByLabel[label]
@@ -553,9 +574,14 @@ function BulkActions.uploadBody(services: any, layoutOrder: number)
 				Enabled = m.enabledIdle,
 				Activated = function()
 					m.run("Uploading", function(progress)
-						return bulk:uploadSaved(m.selected(function(r)
+						local ok, result = pcall(bulk.uploadSaved, bulk, m.selected(function(r)
 							return r.saved
 						end), progress)
+						uploadTargets.refresh()
+						if not ok then
+							error(result, 0)
+						end
+						return result
 					end)
 				end,
 			}),
